@@ -1,0 +1,16 @@
+# State files live in Google Drive, not in git.
+*.pdf
+*.docx
+.env
+.env.*
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+venv/
+tmp/
+outputs/
+applied_log.csv
+master_cv.md.local
+preferences.md.local
