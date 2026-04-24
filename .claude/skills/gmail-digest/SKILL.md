@@ -1,30 +1,80 @@
 ---
 name: gmail-digest
-description: Compose the single daily digest email summarizing all prepared application packages, with links to CV and cover letter PDFs in Drive. Creates a Gmail DRAFT (never auto-sends during the first 30 days of operation). Called at the end of the orchestrator run after all packages are uploaded to Drive.
+description: Compose the Gmail draft summarizing run output. Two modes: "scout" produces a simple ranked list of today's postings with a note to tick boxes in shortlist.md. "applier" produces the package digest with links to CV and cover letter PDFs. Always creates a DRAFT for the first 30 days of operation. Called at the end of each orchestrator run.
 ---
 
 # gmail-digest
 
-The final output of every Routine run. One email, one draft, one click from the Board to review and act.
+Final output of every Routine run. Two modes, chosen by the caller.
 
-## Input
+## Mode: scout
 
-- `packages`: list of dicts, each with `company`, `role`, `location`, `score`, `track`, `rationale`, `cv_link`, `letter_link`, `job_post_url`, `qa_verdict`.
-- `journal_summary`: the paragraph that will also appear in `outputs/<date>/journal.md`.
-- `budget_remaining_monthly`: approximate dollar or percentage remaining against the monthly cap.
-- `today_iso`: today's date for the subject line.
+Used by the Scout Routine. Called with the Hunter's full output (up to 10 postings, all scores).
 
-## Subject line
+### Input
+
+- `postings`: the full JSON array from the job-hunter subagent.
+- `today_iso`: today's date.
+- `mode`: "scout"
+
+### Subject line
 
 ```
-Kariyer Ajansı — <N> packages ready for <today>
+Kariyer Ajansı Scout — <N> postings, <M> above threshold (<today_iso>)
 ```
 
-Examples:
-- `Kariyer Ajansı — 4 packages ready for 2026-04-22`
-- `Kariyer Ajansı — 0 packages today, 12 postings scored below threshold`
+### Body format
 
-## Body format
+```markdown
+# Scout results — <today_iso>
+
+<M> of <N> postings cleared the 7+ threshold. Full list:
+
+## 1. <Company> — <Role> — <score>/10
+
+**Track:** <A or B> · **Location:** <city>
+**Salary:** <if stated, else "not disclosed">
+**Fit:** <rationale>
+**Link:** <url>
+
+---
+
+## 2. ...
+```
+
+### Footer
+
+```markdown
+---
+
+## To apply to any of these
+
+1. Open `JobAgent/shortlist.md` in Drive.
+2. Tick `[x]` next to the jobs you want packages prepared for.
+3. At claude.ai/code/routines, click Run now on the Kariyer Ajansı Applier routine.
+4. The Applier will produce CV and cover letter PDFs and send a second email within ~10 minutes.
+
+Mark boring rows `[-]` to tell the Hunter to deprioritize similar postings in future.
+```
+
+## Mode: applier
+
+Used by the Applier Routine. Called after packages are prepared.
+
+### Input
+
+- `packages`: list of dicts, each with company, role, location, score, track, rationale, cv_link, letter_link, job_post_url, qa_verdict.
+- `journal_summary`: the paragraph also in journal.md.
+- `today_iso`: today's date.
+- `mode`: "applier"
+
+### Subject line
+
+```
+Kariyer Ajansı — <N> packages ready for <today_iso>
+```
+
+### Body format
 
 ```markdown
 # Today's packages
@@ -32,8 +82,8 @@ Examples:
 ## 1. <Company> — <Role>
 
 **Score:** <N>/10 · **Track:** <A or B> · **Location:** <city>
-**Salary:** <if_stated, else "not disclosed">
-**Fit:** <rationale from Hunter>
+**Salary:** <if stated, else "not disclosed">
+**Fit:** <rationale>
 **QA:** <pass or notes>
 
 - [CV PDF](<cv_link>)
@@ -42,50 +92,51 @@ Examples:
 
 ---
 
-## 2. <Company> — <Role>
-...
+## 2. ...
 ```
 
-Repeat for each package. Sort by score descending, then by track A before B at equal scores.
+Sort by score descending, ties broken by Track A before Track B.
 
-## Footer block
+### Applier footer
 
 ```markdown
 ---
 
 ## Journal
 
-<one paragraph: postings found, postings surviving, packages prepared, QA rejections with reasons>
-
-**Budget this month:** ~<N>% remaining of monthly cap
-**Runs remaining this week:** <computed from routine quota>
+<journal_summary>
 
 <One "Question for the Board" line ONLY if there is a real question, otherwise omit.>
 ```
 
-## Hard rules
+## Hard rules (both modes)
 
-1. **Always create a DRAFT, never send.** For the first 30 days of operation this is absolute. After day 30 the Board may enable auto-send in preferences.
-2. **One email per run.** Never create multiple drafts.
-3. **Overwrite, don't stack.** If today already has a draft (previous run, manual trigger), replace it rather than creating a duplicate.
-4. **Recipient is always the Board.** Pull email from preferences.md. Do not CC or BCC anyone, ever.
-5. **Plain Markdown body.** Gmail renders Markdown; no HTML styling, no images, no inline logos.
-6. **Never include salary or contact info in the subject line** — subjects are indexed more broadly than bodies.
+1. **Always create a DRAFT, never send.** Absolute for the first 30 days. After day 30 the Board may enable auto-send in preferences.
+2. **One email per run.** If today already has a draft of the same mode, replace it rather than stacking.
+3. **Recipient is always the Board.** Pull email from preferences.md. Never CC, never BCC.
+4. **Plain Markdown body.** Gmail renders Markdown; no HTML styling, no images.
+5. **Never include salary or contact info in the subject line.**
 
 ## Empty-day handling
 
-If no packages cleared the 7+ threshold, still send a digest:
-
+### Scout empty day
 ```
-Subject: Kariyer Ajansı — 0 packages today, <N> postings reviewed
+Subject: Kariyer Ajansı Scout — 0 postings today
 
-# No matches at threshold today
+# No postings found
 
-<N> postings surfaced by the Hunter. Top scores:
-- <Company>: 6/10 — <one-line reason below threshold>
-- <Company>: 5/10 — <one-line reason below threshold>
+Hunter returned 0 candidates today. Hard-rejected: <N>.
 
-See outputs/<date>/journal.md for full list.
+If this happens three days in a row, consider loosening preferences.md.
 ```
 
-The Board needs to know the system ran, not just that no email arrived. An absence of email is indistinguishable from a broken Routine.
+### Applier empty day (no ticked jobs)
+```
+Subject: Kariyer Ajansı Applier — nothing ticked
+
+No rows ticked [x] in today's shortlist.md. Applier exited without work.
+
+To prepare packages, tick boxes in shortlist.md and trigger Applier again.
+```
+
+Empty-day emails still fire. The Board needs to know the system ran.
