@@ -1,138 +1,81 @@
-# Kariyer Ajansı
+# Kariyer Ajansı — Scout Branch
 
-Personal job-application agent for Gökhan Güler. Runs as **two Claude Cloud Routines** — a cheap daily Scout and a manually-triggered Applier. The split exists so that daily scanning fits comfortably within usage quotas while expensive CV tailoring happens only when the Board decides a job is worth pursuing.
+This branch powers the **three Scout micro-routines** of the Kariyer Ajansı job-application agent. The Applier lives on the `applier` branch.
 
-## How the two routines work together
+## Why separate branches?
 
-### Routine 1 — Scout (runs every weekday at 09:00)
+Claude Code Routines load **all** files in `.claude/agents/` and `.claude/skills/` at startup. The original monolithic repo loaded ~47k tokens of context before the routine even started working — exceeding the Pro plan's ~40–45k token budget per 5-hour window. Splitting Scout and Applier into separate branches ensures each routine only loads the files it needs.
 
-Finds and scores jobs. Cheap. Does not tailor CVs.
+## Architecture
 
-1. Reads `preferences` and `applied_log` from Drive.
-2. Invokes the `job-hunter` subagent to search LinkedIn, Workable, Greenhouse, Kariyer.net, and target-company career pages.
-3. Scores each posting against `style/scoring_rubric.md` using the two-track logic in `preferences.md`.
-4. Writes `JobAgent/shortlist.md` to Drive — a human-editable Markdown file with tickable checkboxes.
-5. Sends a Scout email (draft) with the ranked list.
+```
+Daily flow:
 
-### The Board reviews (takes 2 minutes on your phone)
+  09:00 Harvester ──→ harvest_raw.json (Drive)
+  09:15 Scorer    ──→ shortlist.md     (Drive)
+  09:30 Reporter  ──→ Gmail draft + journal
 
-1. Open the Scout email at breakfast.
-2. Open `JobAgent/shortlist.md` in Drive.
-3. Tick `[x]` next to the jobs you want packages prepared for.
-4. Optionally mark some rows `[-]` as "not interested" — these become negative signal for future scoring.
-5. If nothing is worth ticking, do nothing — the Applier never runs.
+  Board reviews shortlist → ticks [x] → triggers Applier (separate branch)
+```
 
-### Routine 2 — Applier (manual trigger only)
+### Routine 1a — Harvester (weekdays 09:00)
+Searches LinkedIn, Kariyer.net, and target company career pages. Writes raw results to `JobAgent/harvest_raw.json`. No scoring, no subagents. ~12k tokens.
 
-Prepares full application packages for the jobs you ticked. Expensive — one quota slot per run.
+### Routine 1b — Scorer (weekdays 09:15)
+Reads harvest, deduplicates against applied_log, scores each posting using the rubric. Writes `JobAgent/shortlist.md`. No web access. ~12k tokens.
 
-1. At `claude.ai/code/routines`, click Run now on the Kariyer Ajansı Applier routine.
-2. The Applier reads `shortlist.md`, acts only on `[x]` rows (capped at 6 per run).
-3. For each ticked job: `cv-tailor` adapts the CV, `cover-letter-writer` drafts the letter, `qa-reviewer` vetoes fabrication or tone drift.
-4. `pdf-builder` renders the packages; `drive-state` uploads them to `outputs/<date>/<company>/` and appends to `applied_log` with status `prepared`.
-5. Sends the Applier digest email (draft) with PDF links.
+### Routine 1c — Reporter (weekdays 09:30)
+Reads shortlist, creates Scout email draft, writes journal. ~5k tokens.
 
-### The Board submits (takes 5 minutes)
-
-Open each approved package, review the CV and letter, submit on the company's site. The agent never submits.
-
-## Repo layout
+## File structure (this branch)
 
 ```
 kariyer-ajansi/
-├── CLAUDE.md                         # standing brief, loaded every run
+├── CLAUDE.md                          # Scout-specific brief
 ├── prompts/
-│   ├── scout_orchestrator.md         # Routine 1 SOP
-│   ├── applier_orchestrator.md       # Routine 2 SOP
-│   ├── orchestrator.md               # legacy — replaced by the two above
-│   ├── job_hunter.md
-│   ├── cv_tailor.md
-│   ├── cover_letter_writer.md
-│   └── qa_reviewer.md
+│   ├── harvester.md                   # Micro-routine 1a SOP
+│   ├── scorer.md                      # Micro-routine 1b SOP
+│   └── reporter.md                    # Micro-routine 1c SOP
 ├── style/
-│   ├── voice_samples.md
-│   ├── scoring_rubric.md
-│   └── cv_template.md
+│   └── scoring_rubric.md              # Compressed rubric (1 example)
 └── .claude/
-    ├── agents/
-    │   ├── job-hunter.md
-    │   ├── cv-tailor.md
-    │   ├── cover-letter-writer.md
-    │   └── qa-reviewer.md
     └── skills/
-        ├── drive-state/SKILL.md
-        ├── job-scorer/SKILL.md
-        ├── cv-adapter/SKILL.md
-        ├── letter-writer/SKILL.md
-        ├── pdf-builder/SKILL.md
-        ├── shortlist-writer/SKILL.md    # Scout's main output
-        └── gmail-digest/SKILL.md        # two modes: scout and applier
+        ├── shortlist-writer/SKILL.md  # Writes shortlist.md
+        └── gmail-digest/SKILL.md      # Scout email draft only
 ```
 
-State does not live in this repo. `master_cv.md`, `preferences.md`, `applied_log.csv`, `shortlist.md`, and the daily `outputs/` live in Google Drive under `JobAgent/`.
+## Deployment
 
-## Deployment (two routines, not one)
+At `claude.ai/code/routines`, create 3 routines:
 
-**Prerequisites** — in `claude.ai/settings/connectors`:
-- Google Drive connector: Connected
-- Gmail connector: Connected
-- GitHub: authorized via Claude Code settings (not in the connectors list)
-
-**Create Routine 1 — Scout:**
-
-At `claude.ai/code/routines` → + New Routine:
-
-- **Name:** `Kariyer Ajansı — Scout`
-- **Repositories:** `gokhangemini26/kariyer-ajansi`
+### Harvester
+- **Repo:** gokhangemini26/kariyer-ajansi (branch: `scout`)
 - **Model:** Claude Sonnet 4.6
-- **Environment:** Default
-- **Connectors:** Google Drive, Gmail (toggle everything else off)
-- **Trigger:** Schedule → Weekdays → 09:00 → Europe/Istanbul
-- **Prompt:**
-  ```
-  Run the Scout cycle. Read CLAUDE.md first, then follow
-  prompts/scout_orchestrator.md exactly. End by writing shortlist.md
-  to Drive and creating the Scout email draft. Do not tailor CVs or
-  produce packages — that's the Applier's job.
-  ```
+- **Connectors:** Google Drive
+- **Schedule:** Weekdays 09:00 Europe/Istanbul
+- **Prompt:** `Read CLAUDE.md, then follow prompts/harvester.md exactly.`
 
-**Create Routine 2 — Applier:**
-
-Same form, but:
-
-- **Name:** `Kariyer Ajansı — Applier`
-- **Repositories:** `gokhangemini26/kariyer-ajansi`
+### Scorer
+- **Repo:** gokhangemini26/kariyer-ajansi (branch: `scout`)
 - **Model:** Claude Sonnet 4.6
-- **Environment:** Default
-- **Connectors:** Google Drive, Gmail (toggle everything else off)
-- **Trigger:** API (no schedule — manual trigger only)
-- **Prompt:**
-  ```
-  Run the Applier cycle. Read CLAUDE.md first, then follow
-  prompts/applier_orchestrator.md exactly. Read shortlist.md from
-  Drive and process only [x] ticked rows. End by creating the
-  Applier digest email draft.
-  ```
+- **Connectors:** Google Drive
+- **Schedule:** Weekdays 09:15 Europe/Istanbul
+- **Prompt:** `Read CLAUDE.md, then follow prompts/scorer.md exactly.`
 
-For the Applier, you can configure the API trigger but you'll most often hit "Run now" from the Routine's detail page after ticking jobs in shortlist.md.
+### Reporter
+- **Repo:** gokhangemini26/kariyer-ajansi (branch: `scout`)
+- **Model:** Claude Sonnet 4.6
+- **Connectors:** Google Drive, Gmail
+- **Schedule:** Weekdays 09:30 Europe/Istanbul
+- **Prompt:** `Read CLAUDE.md, then follow prompts/reporter.md exactly.`
 
-## Calibration
+## Token budget (Pro plan)
 
-The three files you edit most often:
+| Routine | Est. tokens | Fits Pro? |
+|---|---|---|
+| Harvester | ~12k | ✅ |
+| Scorer | ~12k | ✅ |
+| Reporter | ~5k | ✅ |
+| **Daily Scout total** | ~29k | ✅ (across 3 windows) |
 
-- `style/scoring_rubric.md` — adjust thresholds when the Scout's shortlist misses the mark.
-- `style/voice_samples.md` — replace the calibration drafts with real cover letters.
-- `preferences.md` in Drive — tighten target companies and deal-breakers as the search clarifies.
-
-## Usage budget
-
-Pro plan: 5 routine runs per day. Budget:
-
-- Scout: 1 run/weekday = 5 runs/week used.
-- Applier: ~1–3 runs/week in practice, depending on how often good jobs show up.
-
-At peak the combined budget is 5–8 runs/week, comfortably within quota. If the Applier becomes a daily need, consider either upgrading to Max or narrowing `preferences.md` further to reduce volume.
-
-## Governance
-
-Five rules at the top of `CLAUDE.md`. Short version: never submit, never fabricate, never exceed run budget, never apply twice, always pause at the Gmail draft for human review.
+Uses 3 of 5 daily routine runs, leaving 2 for the Applier.
